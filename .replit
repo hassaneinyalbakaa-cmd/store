@@ -22,3 +22,8 @@ timeoutMs = 20000
 [nix]
 channel = "stable-25_05"
 packages = ["uv", "gcc"]
+
+[userenv]
+
+[userenv.production]
+ADMIN_RESET_REQUEST_ID = "b78dff31-1008-4055-ac91-d74977d1de2a"
