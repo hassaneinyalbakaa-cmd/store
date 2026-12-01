@@ -28,8 +28,8 @@ async function main() {
     await page.locator("#submit").click();
     page = await nextWindow;
     observe(page);
-    await page.getByLabel("اسم المستخدم", { exact: true }).fill("admin");
-    await page.getByLabel("كلمة المرور", { exact: true }).fill(password);
+    await page.getByTestId("input-username").fill("admin");
+    await page.getByTestId("input-password").fill(password);
     await page.getByTestId("button-login").click();
     await page.waitForURL("**/dashboard", { timeout: 30000 });
     // Use the actual renderer's authenticated fetch, with its launch capability
@@ -59,8 +59,8 @@ async function main() {
     page = await application.firstWindow({ timeout: 90000 });
     observe(page);
     // Returning to login (not first-run setup) proves setup persisted.
-    await page.getByLabel("اسم المستخدم", { exact: true }).fill("admin");
-    await page.getByLabel("كلمة المرور", { exact: true }).fill(password);
+    await page.getByTestId("input-username").fill("admin");
+    await page.getByTestId("input-password").fill(password);
     await page.getByTestId("button-login").click();
     await page.waitForURL("**/dashboard", { timeout: 30000 });
     const balances = await page.evaluate(async () => {
@@ -77,4 +77,8 @@ async function main() {
     console.info("PASS: installed Windows application, first setup, login, stock write, restart, local persistence, no external requests.");
   } finally { if (application) await application.close(); }
 }
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+main().catch((error) => {
+  const message = error.message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+  console.error(`::error title=Installed Windows application check failed::${message}`);
+  process.exitCode = 1;
+});
