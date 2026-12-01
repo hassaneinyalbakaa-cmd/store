@@ -183,6 +183,22 @@ class DesktopIntegrationTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.start()
 
+    def test_windows_sqlite_url_preserves_drive_and_slashes(self):
+        # Exercise Windows URL syntax even when this regression runs on Linux.
+        env = dict(os.environ, DATABASE_URL="sqlite+aiosqlite:///:memory:",
+                   SESSION_SECRET="synthetic-unit-test-only")
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "from backend.app.db import _async_database_url; "
+             "from sqlalchemy.engine import make_url; "
+             "url='sqlite+aiosqlite:///C:/Users/Test/local-data/warehouse.sqlite3'; "
+             "assert _async_database_url(url) == url; "
+             "assert make_url(_async_database_url(url)).database == "
+             "'C:/Users/Test/local-data/warehouse.sqlite3'"],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, "Windows SQLite URL must retain its three slashes.")
+
 
 if __name__ == "__main__":
     unittest.main()

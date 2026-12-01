@@ -74,7 +74,17 @@ jobs:
         run: node desktop/warehouse-management/scripts/prepare-offline.cjs
 
       - name: Test standalone runtime without remote services
-        run: uv run --frozen python -m unittest discover -s backend/tests -p "test_desktop*.py" -v
+        shell: pwsh
+        run: |
+          $output = & uv run --frozen python -m unittest discover -s backend/tests -p "test_desktop*.py" -v 2>&1
+          $code = $LASTEXITCODE
+          $output | Write-Output
+          if ($code -ne 0) {
+            $summary = ($output | Select-Object -Last 45) -join "`n"
+            $summary = $summary.Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A")
+            Write-Host "::error title=Standalone runtime test failed::$summary"
+            exit $code
+          }
 
       - name: Build portable package
         run: pnpm --filter @workspace/warehouse-desktop run dist:win

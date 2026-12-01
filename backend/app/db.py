@@ -8,6 +8,10 @@ from .config import get_settings
 
 
 def _async_database_url(url: str) -> str:
+    # urllib collapses the empty authority in sqlite:///C:/... to sqlite:/C:/,
+    # which SQLAlchemy cannot parse. SQLite URLs need no PostgreSQL rewriting.
+    if url.startswith("sqlite+aiosqlite:"):
+        return url
     if url.startswith("postgresql://"):
         url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
     elif url.startswith("postgres://"):
