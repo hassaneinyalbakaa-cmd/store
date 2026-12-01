@@ -2,4 +2,5 @@
 - [Backup file paths](backup-file-paths.md) — derive downloadable backup paths from fixed directory patterns, not database-stored path strings.
 - [Windows desktop packaging](windows-desktop-packaging.md) — build and sign release packages on Windows; Linux packaging is development-only.
 - [GitHub delivery access](github-delivery-access.md) — source stays private; Git proxy access may work even when API integration access is unavailable.
-- [Final delivery standard](final-delivery.md) — never equate build scripts or a portable EXE with a verified Windows installer and a working production service.
+- [Final delivery standard](final-delivery.md) — never equate build scripts or an old portable EXE with a verified standalone Windows installer.
+- [Standalone offline warehouse](offline-desktop.md) — user now requires Windows with a local database, no Replit server or internet; hosted data is not moved automatically.

@@ -1,6 +1,8 @@
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -721,7 +723,11 @@ def xlsx_bytes(report: dict[str, Any]) -> bytes:
 
 
 def pdf_bytes(report: dict[str, Any]) -> bytes:
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    font_path = (
+        str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf")
+        if os.name == "nt"
+        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    )
     font_name = "Helvetica"
     try:
         pdfmetrics.registerFont(TTFont("WarehouseDejaVu", font_path))

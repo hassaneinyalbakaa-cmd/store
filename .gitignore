@@ -57,3 +57,8 @@ __pycache__/
 
 # Desktop release artifacts
 /desktop/warehouse-management/release/
+/desktop/warehouse-management/resources/
+/generated-artifacts/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal

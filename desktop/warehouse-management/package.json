@@ -1,11 +1,11 @@
 {
   "name": "@workspace/warehouse-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "author": {
     "name": "Warehouse Management"
   },
-  "description": "Windows desktop client for the Warehouse Management System",
+  "description": "Offline standalone Warehouse Management System with local SQLite",
   "main": "main.cjs",
   "scripts": {
     "dev": "electron .",
@@ -19,7 +19,8 @@
   },
   "devDependencies": {
     "electron": "^44.10.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.1"
   },
   "build": {
     "appId": "com.warehouse.management",
@@ -34,7 +35,19 @@
       "main.cjs",
       "preload.cjs",
       "setup.html",
+      "setup.js",
+      "local-runtime.cjs",
       "build/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "resources/web",
+        "to": "web"
+      }
     ],
     "asar": true,
     "win": {
@@ -67,6 +80,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "نظام إدارة المخزن",
+      "deleteAppDataOnUninstall": false,
       "runAfterFinish": true
     }
   }

@@ -6,3 +6,5 @@
 
 # Windows build outputs are delivered separately, not deployed with the API.
 desktop/warehouse-management/release/
+desktop/warehouse-management/resources/
+generated-artifacts/

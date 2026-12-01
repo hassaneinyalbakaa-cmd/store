@@ -32,6 +32,13 @@ if (requireSigning && certificateLink && !process.env.WIN_CSC_KEY_PASSWORD) {
 // Invoke the JavaScript entry point, not a .cmd shim. Recent Node versions
 // cannot spawn Windows batch files directly without a shell.
 const builder = require.resolve("electron-builder/cli.js");
+const fs = require("node:fs");
+const desktop = path.join(__dirname, "..");
+if (!fs.existsSync(path.join(desktop, "resources", "runtime", "warehouse-api", "warehouse-api.exe")) ||
+    !fs.existsSync(path.join(desktop, "resources", "web", "index.html"))) {
+  console.error("Offline runtime is missing. Run node scripts/prepare-offline.cjs on Windows first.");
+  process.exit(1);
+}
 const args = [builder, "--win", target, "--x64"];
 
 if (requireSigning) {

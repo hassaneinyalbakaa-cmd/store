@@ -1,0 +1,151 @@
+"""Frozen desktop entry point. Never connects to a remote database."""
+import asyncio
+from contextlib import closing
+import json
+import logging
+import os
+from pathlib import Path
+import secrets
+import socket
+import sqlite3
+import sys
+
+SCHEMA_VERSION = 1
+
+
+async def initialize_database(password: str | None) -> None:
+    from backend.app.config import get_settings
+    if password:
+        os.environ["ADMIN_INITIAL_PASSWORD"] = password
+    else:
+        os.environ.pop("ADMIN_INITIAL_PASSWORD", None)
+    get_settings.cache_clear()
+    from sqlalchemy import text
+    from backend.app.db import engine
+    from backend.app.models import Base
+    from backend.seed import seed
+
+    async with engine.begin() as connection:
+        version = (await connection.execute(text("PRAGMA user_version"))).scalar_one()
+        if version not in (0, SCHEMA_VERSION):
+            raise RuntimeError("Unsupported local database version; do not delete your data.")
+        if version == 0:
+            if not password or len(password) < 12 or not password.strip():
+                raise ValueError("A new local admin password of at least 12 characters is required.")
+            await connection.run_sync(Base.metadata.create_all)
+    if version == 0:
+        os.environ["ADMIN_INITIAL_PASSWORD"] = password
+        try:
+            await seed()
+        finally:
+            os.environ.pop("ADMIN_INITIAL_PASSWORD", None)
+            get_settings.cache_clear()
+        async with engine.begin() as connection:
+            await connection.execute(text(f"PRAGMA user_version={SCHEMA_VERSION}"))
+    await engine.dispose()
+
+
+def main() -> None:
+    # Bootstrap travels through a private parent/child pipe, not command-line
+    # arguments, files, logs, or a public first-user registration endpoint.
+    bootstrap = json.loads(sys.stdin.readline())
+    root = Path(bootstrap["data_directory"]).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    database = root / "warehouse.sqlite3"
+    initialized = False
+    if database.exists():
+        with closing(sqlite3.connect(database)) as connection:
+            initialized = connection.execute("PRAGMA user_version").fetchone()[0] != 0
+    if not initialized and not bootstrap.get("password"):
+        print(json.dumps({"status": "setup_required"}), flush=True)
+        return
+
+    token = bootstrap["token"]
+    if len(token) < 32:
+        raise ValueError("Invalid local access capability.")
+    secret_file = root / "session.key"
+    try:
+        with secret_file.open("x", encoding="utf8") as handle:
+            handle.write(secrets.token_urlsafe(64))
+        secret_file.chmod(0o600)
+    except FileExistsError:
+        pass
+    # Explicit overrides isolate the desktop from inherited Replit credentials.
+    os.environ.update(
+        DATABASE_URL="sqlite+aiosqlite:///" + database.as_posix(),
+        SESSION_SECRET=secret_file.read_text(encoding="utf8"),
+        ENVIRONMENT="desktop",
+        BACKUP_DIRECTORY=str(root / "backups"),
+        CORS_ORIGINS="",
+    )
+    from backend.app.config import get_settings
+    get_settings.cache_clear()
+    asyncio.run(initialize_database(bootstrap.pop("password", None)))
+
+    from fastapi import Request
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
+    import uvicorn
+    from backend.app.main import app
+
+    web_root = Path(bootstrap["web_directory"]).resolve()
+    if not (web_root / "index.html").is_file():
+        raise RuntimeError("Bundled interface is missing.")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    listener.listen(128)
+    origin = f"http://127.0.0.1:{port}"
+
+    @app.middleware("http")
+    async def local_access(request: Request, call_next):
+        # Prevent DNS rebinding, cross-site form/fetch requests, and unauthorized
+        # access from another browser/process which has no launch capability.
+        if (
+            request.headers.get("host") != f"127.0.0.1:{port}"
+            or request.headers.get("origin", origin) != origin
+            or not secrets.compare_digest(
+                request.cookies.get("warehouse_local", ""), token
+            )
+        ):
+            return JSONResponse({"detail": "Local application access only"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        )
+        return response
+
+    app.mount("/assets", StaticFiles(directory=web_root / "assets"), name="desktop-assets")
+
+    @app.get("/{relative_path:path}", include_in_schema=False)
+    async def interface(relative_path: str):
+        if relative_path == "api" or relative_path.startswith("api/"):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        candidate = (web_root / relative_path).resolve()
+        if candidate.is_relative_to(web_root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(web_root / "index.html")
+
+    print(json.dumps({"status": "ready", "port": port}), flush=True)
+    # If Electron dies unexpectedly, the private control pipe closes.
+    import threading
+    def parent_watch():
+        sys.stdin.read()
+        os._exit(0)
+    threading.Thread(target=parent_watch, daemon=True).start()
+    asyncio.run(uvicorn.Server(uvicorn.Config(
+        app, log_level="warning", access_log=False, loop="asyncio", ws="none"
+    )).serve(sockets=[listener]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # No bootstrap values, connection strings or passwords in diagnostics.
+        logging.error("Local application startup failed.", exc_info=False)
+        sys.exit(1)

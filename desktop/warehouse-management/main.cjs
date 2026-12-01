@@ -1,208 +1,127 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
-const fs = require("node:fs");
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require("electron");
 const path = require("node:path");
+const { startLocalRuntime } = require("./local-runtime.cjs");
 
-const CONFIG_FILE = "connection.json";
-const WINDOW_ICON = path.join(__dirname, "build", "icon.ico");
-let mainWindow = null;
-let setupWindow = null;
+let mainWindow;
+let setupWindow;
+let runtime;
+let launching = false;
+let quitting = false;
+const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, "resources");
+const dataDirectory = path.join(app.getPath("userData"), "local-data");
+const icon = path.join(__dirname, "build", "icon.ico");
+const localSession = "warehouse-offline";
 
-function configPath() {
-  return path.join(app.getPath("userData"), CONFIG_FILE);
-}
-
-function readServerUrl() {
-  try {
-    const content = fs.readFileSync(configPath(), "utf8");
-    return JSON.parse(content).serverUrl || "";
-  } catch {
-    return "";
-  }
-}
-
-function normalizeServerUrl(value) {
-  const candidate = String(value || "").trim();
-  if (!candidate) {
-    throw new Error("أدخل عنوان النظام المركزي.");
-  }
-
-  let parsed;
-  try {
-    parsed = new URL(candidate);
-  } catch {
-    throw new Error("أدخل عنوانًا صحيحًا مثل https://warehouse.example.com");
-  }
-
-  if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw new Error("يجب أن يبدأ العنوان بـ http:// أو https://");
-  }
-
-  parsed.hash = "";
-  return parsed.toString().replace(/\/$/, "");
-}
-
-function saveServerUrl(value) {
-  const serverUrl = normalizeServerUrl(value);
-  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-  fs.writeFileSync(configPath(), JSON.stringify({ serverUrl }, null, 2), "utf8");
-  return serverUrl;
-}
-
-function createSetupWindow() {
-  if (setupWindow && !setupWindow.isDestroyed()) {
-    setupWindow.focus();
-    return;
-  }
-
-  setupWindow = new BrowserWindow({
-    width: 560,
-    height: 540,
-    minWidth: 480,
-    minHeight: 460,
-    resizable: false,
-    title: "إعداد الاتصال — نظام إدارة المخزن",
-    backgroundColor: "#f6f5f0",
-    icon: WINDOW_ICON,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      preload: path.join(__dirname, "preload.cjs"),
-    },
-  });
-  setupWindow.setMenuBarVisibility(false);
-  setupWindow.loadFile(path.join(__dirname, "setup.html"));
-  setupWindow.on("closed", () => {
-    setupWindow = null;
-  });
-}
-
-function createMainWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1024,
-    minHeight: 680,
-    title: "نظام إدارة المخزن",
-    backgroundColor: "#102c31",
-    icon: WINDOW_ICON,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => {
+    const window = mainWindow || setupWindow;
+    if (window?.isMinimized()) window.restore();
+    window?.focus();
   });
 
-  mainWindow.on("closed", () => {
-    mainWindow = null;
-  });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("http://") || url.startsWith("https://")) {
-      shell.openExternal(url);
-    }
-    return { action: "deny" };
-  });
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    try {
-      const configuredOrigin = new URL(readServerUrl()).origin;
-      if (new URL(url).origin !== configuredOrigin) {
-        event.preventDefault();
-        shell.openExternal(url);
-      }
-    } catch {
-      event.preventDefault();
-    }
-  });
-}
-
-async function openConfiguredServer() {
-  const serverUrl = readServerUrl();
-  if (!serverUrl) {
-    createSetupWindow();
-    return;
-  }
-
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createMainWindow();
-  }
-
-  try {
-    await mainWindow.loadURL(serverUrl);
-  } catch {
-    await dialog.showMessageBox(mainWindow, {
-      type: "warning",
-      title: "تعذر الاتصال",
-      message: "تعذر فتح النظام المركزي.",
-      detail: `تحقق من العنوان والاتصال بالشبكة:\n${serverUrl}`,
-      buttons: ["إعداد الاتصال"],
+  function showSetup() {
+    setupWindow = new BrowserWindow({
+      width: 600, height: 600, resizable: false, icon,
+      title: "إعداد النسخة المحلية",
+      webPreferences: {
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
+        preload: path.join(__dirname, "preload.cjs"),
+      },
     });
-    createSetupWindow();
+    setupWindow.setMenuBarVisibility(false);
+    setupWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    setupWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+    setupWindow.loadFile(path.join(__dirname, "setup.html"));
+    setupWindow.on("closed", () => { setupWindow = null; });
   }
-}
 
-function buildMenu() {
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: "النظام",
-        submenu: [
-          {
-            label: "تغيير عنوان الخادم",
-            accelerator: "CmdOrCtrl+,",
-            click: () => createSetupWindow(),
-          },
-          {
-            label: "إعادة تحميل",
-            accelerator: "CmdOrCtrl+R",
-            click: () => mainWindow?.reload(),
-          },
-          { type: "separator" },
-          { role: "quit", label: "إغلاق البرنامج" },
-        ],
-      },
-      {
-        label: "مساعدة",
-        submenu: [
-          {
-            label: "فتح عنوان الخادم في المتصفح",
-            click: () => {
-              const serverUrl = readServerUrl();
-              if (serverUrl) shell.openExternal(serverUrl);
-            },
-          },
-        ],
-      },
-    ]),
-  );
-}
-
-ipcMain.handle("connection:get", () => readServerUrl());
-ipcMain.handle("connection:save", async (_event, value) => {
-  const serverUrl = saveServerUrl(value);
-  if (setupWindow && !setupWindow.isDestroyed()) {
-    setupWindow.close();
+  async function launch(password) {
+    if (launching) throw new Error("جارٍ تشغيل البرنامج.");
+    launching = true;
+    try {
+      runtime = startLocalRuntime({ resources, dataDirectory, password });
+      const result = await runtime.ready;
+      if (result.setupRequired) {
+        runtime = null;
+        if (!setupWindow) showSetup();
+        return;
+      }
+      const local = session.fromPartition(localSession);
+      await local.clearStorageData({ storages: ["cookies"] });
+      await local.cookies.set({
+        url: result.origin, name: "warehouse_local", value: result.token,
+        httpOnly: true, secure: false, sameSite: "strict", path: "/",
+      });
+      // Network traffic is restricted to this launch's loopback origin.
+      local.webRequest.onBeforeRequest((details, callback) => {
+        callback({ cancel: !details.url.startsWith(result.origin + "/") });
+      });
+      local.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+      mainWindow = new BrowserWindow({
+        width: 1440, height: 920, minWidth: 1024, minHeight: 680, icon,
+        title: "نظام إدارة المخزن — نسخة محلية",
+        webPreferences: {
+          partition: localSession, contextIsolation: true,
+          nodeIntegration: false, sandbox: true,
+        },
+      });
+      mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      mainWindow.webContents.on("will-navigate", (event, url) => {
+        if (!url.startsWith(result.origin + "/")) event.preventDefault();
+      });
+      local.removeAllListeners("will-download");
+      local.on("will-download", (_event, item) => {
+        item.setSaveDialogOptions({
+          defaultPath: path.join(app.getPath("downloads"), path.basename(item.getFilename())),
+        });
+      });
+      const child = runtime.child;
+      child.on("exit", () => {
+        if (!quitting) {
+          dialog.showErrorBox("توقفت الخدمة المحلية", "أغلق البرنامج وافتحه مجددًا. لا تحذف ملف قاعدة البيانات.");
+          app.quit();
+        }
+      });
+      // The child reports its socket before the ASGI startup finishes.
+      for (let attempt = 0; attempt < 100; attempt++) {
+        try {
+          const response = await local.fetch(result.origin + "/api/healthz", { credentials: "include" });
+          if (response.ok) break;
+        } catch {}
+        if (attempt === 99) throw new Error("لم تكتمل تهيئة الخدمة المحلية.");
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      await mainWindow.loadURL(result.origin + "/");
+      mainWindow.on("closed", () => { mainWindow = null; });
+      setupWindow?.close();
+    } catch (error) {
+      runtime?.stop();
+      runtime = null;
+      throw error;
+    } finally { launching = false; }
   }
-  await openConfiguredServer();
-  return serverUrl;
-});
-ipcMain.handle("connection:clear", () => {
-  try {
-    fs.unlinkSync(configPath());
-  } catch {
-    // The file may not exist on first launch.
-  }
-  mainWindow?.close();
-  createSetupWindow();
-});
 
-app.whenReady().then(() => {
-  buildMenu();
-  openConfiguredServer();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) openConfiguredServer();
+  ipcMain.handle("local:initialize", async (event, password) => {
+    if (!setupWindow || event.sender !== setupWindow.webContents) throw new Error("غير مصرح");
+    if (typeof password !== "string" || password.length < 12 || password.length > 256 || !password.trim()) {
+      throw new Error("اختر كلمة مرور بين 12 و256 حرفًا.");
+    }
+    await launch(password);
+    return true;
   });
-});
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
-});
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{
+      label: "النظام المحلي", submenu: [
+        { label: "فتح مجلد البيانات", click: () => shell.openPath(dataDirectory) },
+        { label: "إعادة تحميل", accelerator: "CmdOrCtrl+R", click: () => mainWindow?.reload() },
+        { label: "إغلاق", role: "quit" },
+      ],
+    }]));
+    try { await launch(); }
+    catch (error) { dialog.showErrorBox("تعذر التشغيل", error.message); app.quit(); }
+  });
+  app.on("before-quit", () => { quitting = true; runtime?.stop(); });
+  app.on("window-all-closed", () => app.quit());
+}

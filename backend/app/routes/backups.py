@@ -17,6 +17,7 @@ from ..dependencies import require_admin
 from ..models import BackupRecord, User
 from ..schemas import BackupInfo as BackupInfoSchema
 from ..serializers import to_backup_info
+from ..local_backups import create_local_backup
 
 router = APIRouter(tags=["backups"])
 
@@ -58,6 +59,13 @@ async def create_backup(
     _: User = Depends(require_admin()),
     db: AsyncSession = Depends(get_db),
 ) -> BackupInfoSchema:
+    if get_settings().environment == "desktop":
+        try:
+            backup = await create_local_backup(db, _.id)
+        except Exception:
+            raise HTTPException(status_code=400, detail="تعذر إنشاء نسخة محلية سليمة") from None
+        saved = await load_backup(db, backup.id)
+        return to_backup_info(saved)
     executable = shutil.which("pg_dump")
     if executable is None:
         raise HTTPException(status_code=400, detail="أداة pg_dump غير متاحة على الخادم")
@@ -125,9 +133,10 @@ async def download_backup(
     if backup is None:
         raise HTTPException(status_code=404, detail="النسخة الاحتياطية غير موجودة")
     root = backup_dir()
-    expected_name = f"warehouse-backup-{backup.id:08d}.dump"
+    extension = "sqlite3" if get_settings().environment == "desktop" else "dump"
+    expected_name = f"warehouse-backup-{backup.id:08d}.{extension}"
     path = next(
-        (candidate for candidate in root.glob("warehouse-backup-*.dump")
+        (candidate for candidate in root.glob(f"warehouse-backup-*.{extension}")
          if candidate.name == expected_name and candidate.is_file()),
         None,
     )

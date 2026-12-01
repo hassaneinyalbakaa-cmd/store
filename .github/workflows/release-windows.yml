@@ -46,6 +46,20 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Build bundled interface and local SQLite runtime
+        run: node desktop/warehouse-management/scripts/prepare-offline.cjs
+
+      - name: Test standalone runtime
+        run: uv run --frozen python -m unittest discover -s backend/tests -p "test_desktop*.py" -v
+
       - name: Build, sign, and verify Portable and NSIS packages
         shell: pwsh
         env:

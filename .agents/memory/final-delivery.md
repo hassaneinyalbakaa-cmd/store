@@ -3,7 +3,7 @@ name: Final delivery standard
 description: What the user expects before the warehouse project may be described as complete.
 ---
 
-Do not call the warehouse program fully delivered merely because source builds, release automation is merged, or an old portable EXE exists. The requested delivery is a current Windows installer connected to the central service, with installation and operational checks.
+Do not call the warehouse program fully delivered merely because source builds, release automation is merged, or an old portable EXE exists. The user now requires a current standalone offline Windows installer with a local database, with installation and operational checks; the earlier central-service delivery scope is superseded.
 
 **Why:** The user repeatedly asked why a supposedly finished program was not usable after receiving a portable EXE instead of a verified final installer.
 
