@@ -90,7 +90,16 @@ class AdminRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         password="test-only-long-password",
                     )
                 self.assertEqual(user.password_hash, "unchanged-hash")
-                self.assertEqual(db.execute.await_count, 1)
+                self.assertEqual(db.execute.await_count, 2)
+
+    async def test_completed_request_does_not_fail_when_admin_is_inactive(self):
+        db, user = self.make_db(completed=True, active=False)
+        changed = await apply_admin_password_reset(
+            db, request_id=str(uuid4()), password=None
+        )
+        self.assertFalse(changed)
+        self.assertEqual(user.password_hash, "unchanged-hash")
+        self.assertEqual(db.execute.await_count, 2)
 
     async def test_startup_is_disabled_in_development_or_without_request(self):
         for environment, request_id in (

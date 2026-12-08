@@ -1,4 +1,4 @@
-modules = ["nodejs-24", "python-base-3.13"]
+modules = ["nodejs-24", "python-base-3.13", "postgresql-16"]
 
 [deployment]
 router = "application"
@@ -26,4 +26,3 @@ packages = ["freetype", "gcc", "glibcLocales", "postgresql", "uv"]
 [userenv]
 
 [userenv.production]
-ADMIN_RESET_REQUEST_ID = "b78dff31-1008-4055-ac91-d74977d1de2a"

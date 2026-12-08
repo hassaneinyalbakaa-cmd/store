@@ -29,15 +29,14 @@ async def apply_admin_password_reset(
         select(User).where(User.username == "admin").with_for_update(of=User)
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active or user.role.name != "admin":
-        raise RuntimeError("Recovery requires an existing active admin account.")
 
     # Check after taking the account lock. Another startup may have just
-    # committed this request. Never overwrite later user password changes.
+    # committed this request, or the admin account may have been deactivated
+    # after the one-time reset completed. Never overwrite later user password
+    # changes or crash startup for an already-completed request.
     result = await db.execute(
         select(AuditLog.id)
         .where(
-            AuditLog.user_id == user.id,
             AuditLog.action == RESET_ACTION,
             AuditLog.document_number == request_id,
         )
@@ -45,6 +44,9 @@ async def apply_admin_password_reset(
     )
     if result.scalar_one_or_none() is not None:
         return False
+
+    if not user or not user.is_active or user.role.name != "admin":
+        raise RuntimeError("Recovery requires an existing active admin account.")
 
     if not password or len(password) < 12 or not password.strip():
         raise RuntimeError("ADMIN_RESET_PASSWORD must contain at least 12 characters.")
