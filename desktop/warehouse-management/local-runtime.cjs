@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
 
-function startLocalRuntime({ resources, dataDirectory, password }) {
+function startLocalRuntime({ resources, dataDirectory, password, maintenance = {} }) {
   const executable = path.join(resources, "runtime", "warehouse-api",
     process.platform === "win32" ? "warehouse-api.exe" : "warehouse-api");
   const webDirectory = path.join(resources, "web");
@@ -19,6 +19,7 @@ function startLocalRuntime({ resources, dataDirectory, password }) {
   child.stdin.on("error", () => {});
   child.stdin.write(JSON.stringify({
     token, password, data_directory: dataDirectory, web_directory: webDirectory,
+    ...maintenance,
   }) + "\n");
   let buffer = "";
   let settled = false;
@@ -43,7 +44,12 @@ function startLocalRuntime({ resources, dataDirectory, password }) {
         let event;
         try { event = JSON.parse(line); } catch { continue; }
         if (settled) continue;
-        if (event.status === "setup_required") {
+        if (event.status === "maintenance_done" || event.status === "maintenance_error") {
+          settled = true;
+          clearTimeout(timer);
+          if (event.status === "maintenance_error") reject(new Error(event.message));
+          else resolve({ result: event.result });
+        } else if (event.status === "setup_required") {
           settled = true;
           clearTimeout(timer);
           resolve({ setupRequired: true });
@@ -56,6 +62,26 @@ function startLocalRuntime({ resources, dataDirectory, password }) {
       }
     });
   });
-  return { child, ready, stop: () => { child.stdin.end(); child.kill(); } };
+  const exited = new Promise(resolve => child.once("close", (code, signal) => resolve({ code, signal })));
+  return {
+    child, ready, exited,
+    stop: async () => {
+      child.stdin.end();
+      let timer;
+      try {
+        const result = await Promise.race([
+          exited,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              child.kill();
+              reject(new Error("تعذر إغلاق قاعدة البيانات بأمان. لم تُنفذ الاستعادة."));
+            }, 20000);
+            timer.unref();
+          }),
+        ]);
+        if (result.code !== 0) throw new Error("لم تُغلق الخدمة المحلية بأمان. لم تُنفذ الاستعادة.");
+      } finally { clearTimeout(timer); }
+    },
+  };
 }
 module.exports = { startLocalRuntime };

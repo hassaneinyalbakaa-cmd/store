@@ -60,6 +60,9 @@ jobs:
       - name: Test standalone runtime
         run: uv run --frozen python -m unittest discover -s backend/tests -p "test_desktop*.py" -v
 
+      - name: Verify local restore authorization and safe restart
+        run: node --test desktop/warehouse-management/scripts/local-restore.test.cjs desktop/warehouse-management/scripts/local-runtime.test.cjs
+
       - name: Build, sign, and verify Portable and NSIS packages
         shell: pwsh
         env:

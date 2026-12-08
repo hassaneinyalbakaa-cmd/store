@@ -10,7 +10,7 @@ import socket
 import sqlite3
 import sys
 
-SCHEMA_VERSION = 1
+from backend.app.local_backups import SCHEMA_VERSION
 
 
 async def initialize_database(password: str | None) -> None:
@@ -51,6 +51,18 @@ def main() -> None:
     bootstrap = json.loads(sys.stdin.readline())
     root = Path(bootstrap["data_directory"]).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    if bootstrap.get("operation") in {"preview_restore", "restore"}:
+        from backend.app.local_backups import prepare_restore, restore_database
+        try:
+            if bootstrap["operation"] == "preview_restore":
+                result = prepare_restore(root, Path(bootstrap["source"]))
+            else:
+                result = restore_database(root, bootstrap["restore_token"], bootstrap["sha256"])
+            print(json.dumps({"status": "maintenance_done", "result": result}), flush=True)
+        except Exception as error:
+            message = str(error) if isinstance(error, ValueError) else "تعذر فحص أو استعادة الملف. احتُفظ ببيانات الجهاز ونسخ الأمان."
+            print(json.dumps({"status": "maintenance_error", "message": message}), flush=True)
+        return
     database = root / "warehouse.sqlite3"
     initialized = False
     if database.exists():
@@ -133,13 +145,21 @@ def main() -> None:
     print(json.dumps({"status": "ready", "port": port}), flush=True)
     # If Electron dies unexpectedly, the private control pipe closes.
     import threading
+    server = uvicorn.Server(uvicorn.Config(
+        app, log_level="warning", access_log=False, loop="asyncio", ws="none"
+    ))
     def parent_watch():
         sys.stdin.read()
-        os._exit(0)
+        server.should_exit = True
     threading.Thread(target=parent_watch, daemon=True).start()
-    asyncio.run(uvicorn.Server(uvicorn.Config(
-        app, log_level="warning", access_log=False, loop="asyncio", ws="none"
-    )).serve(sockets=[listener]))
+
+    async def serve():
+        try:
+            await server.serve(sockets=[listener])
+        finally:
+            from backend.app.db import engine
+            await engine.dispose()
+    asyncio.run(serve())
 
 
 if __name__ == "__main__":

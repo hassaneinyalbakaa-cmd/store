@@ -7,6 +7,10 @@ let setupWindow;
 let runtime;
 let launching = false;
 let quitting = false;
+let restoring = false;
+let restoreActionPending = false;
+let activeOrigin;
+let preview;
 const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, "resources");
 const dataDirectory = path.join(app.getPath("userData"), "local-data");
 const icon = path.join(__dirname, "build", "icon.ico");
@@ -64,6 +68,7 @@ else {
         webPreferences: {
           partition: localSession, contextIsolation: true,
           nodeIntegration: false, sandbox: true,
+          preload: path.join(__dirname, "preload.cjs"),
         },
       });
       mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -78,7 +83,7 @@ else {
       });
       const child = runtime.child;
       child.on("exit", () => {
-        if (!quitting) {
+        if (!quitting && !restoring) {
           dialog.showErrorBox("توقفت الخدمة المحلية", "أغلق البرنامج وافتحه مجددًا. لا تحذف ملف قاعدة البيانات.");
           app.quit();
         }
@@ -93,10 +98,12 @@ else {
         await new Promise(resolve => setTimeout(resolve, 200));
       }
       await mainWindow.loadURL(result.origin + "/");
-      mainWindow.on("closed", () => { mainWindow = null; });
+      activeOrigin = result.origin;
+      const openedWindow = mainWindow;
+      mainWindow.on("closed", () => { if (mainWindow === openedWindow) mainWindow = null; });
       setupWindow?.close();
     } catch (error) {
-      runtime?.stop();
+      runtime?.stop().catch(() => {});
       runtime = null;
       throw error;
     } finally { launching = false; }
@@ -111,6 +118,106 @@ else {
     return true;
   });
 
+  async function requireLocalAdmin(event) {
+    if (restoring || !runtime || !mainWindow ||
+        event.sender !== mainWindow.webContents ||
+        event.senderFrame !== mainWindow.webContents.mainFrame ||
+        !event.sender.getURL().startsWith(activeOrigin + "/")) {
+      throw new Error("غير مصرح.");
+    }
+    const response = await session.fromPartition(localSession).fetch(activeOrigin + "/api/auth/me", {
+      credentials: "include", cache: "no-store",
+    });
+    if (!response.ok || (await response.json()).role_name !== "admin") {
+      throw new Error("الاستعادة متاحة لمدير النظام بعد تسجيل الدخول فقط.");
+    }
+  }
+
+  async function maintenance(payload) {
+    const worker = startLocalRuntime({ resources, dataDirectory, maintenance: payload });
+    try {
+      const event = await worker.ready;
+      await worker.exited;
+      return event.result;
+    } finally {
+      worker.child.stdin.end();
+      await worker.exited;
+    }
+  }
+
+  async function serializeRestore(action) {
+    if (restoreActionPending) throw new Error("توجد عملية استعادة أو معاينة قيد التنفيذ.");
+    restoreActionPending = true;
+    try {
+      return await action();
+    } finally { restoreActionPending = false; }
+  }
+
+  ipcMain.handle("local:preview-restore", (event) => serializeRestore(async () => {
+    await requireLocalAdmin(event);
+    preview = null;
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: "اختر نسخة SQLite محلية لفحصها",
+      defaultPath: path.join(dataDirectory, "backups"),
+      properties: ["openFile"],
+      filters: [{ name: "نسخة SQLite", extensions: ["sqlite3", "sqlite", "db"] }],
+    });
+    if (selection.canceled) return null;
+    await requireLocalAdmin(event);
+    preview = await maintenance({ operation: "preview_restore", source: selection.filePaths[0] });
+    const { token, sha256, ...publicPreview } = preview;
+    return publicPreview;
+  }));
+
+  ipcMain.handle("local:restore", (event, confirmation) => serializeRestore(async () => {
+    await requireLocalAdmin(event);
+    if (!preview || confirmation !== "استبدال بيانات الجهاز") {
+      throw new Error("عاين النسخة واكتب عبارة التأكيد أولًا.");
+    }
+    const accepted = await dialog.showMessageBox(mainWindow, {
+      type: "warning", title: "تأكيد استبدال بيانات هذا الجهاز",
+      message: `استعادة ${preview.filename}؟`,
+      detail: "ستُستبدل بيانات الجهاز بالنسخة التي عاينتها. تُحفظ نسخة أمان قبل الاستبدال. ستحتاج إلى كلمة مرور مدير موجود في النسخة المستعادة. لا تتغير بيانات Replit.",
+      buttons: ["إلغاء", "استعادة واستبدال"], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (accepted.response !== 1) return { cancelled: true };
+    await requireLocalAdmin(event);
+    restoring = true;
+    const selected = preview;
+    preview = null;
+    // Hide the renderer while its backend is unavailable; never accept writes.
+    mainWindow.hide();
+    let result;
+    let failure;
+    try {
+      await runtime.stop();
+      runtime = null;
+      result = await maintenance({
+        operation: "restore", restore_token: selected.token, sha256: selected.sha256,
+      });
+    } catch (error) {
+      failure = error;
+      if (runtime) await runtime.exited;
+      runtime = null;
+    }
+    // Recreate the origin and clear all old session cookies on either outcome.
+    const previousWindow = mainWindow;
+    try {
+      await launch();
+      previousWindow.destroy();
+      if (failure) dialog.showErrorBox("لم تكتمل الاستعادة", failure.message);
+      else await dialog.showMessageBox(mainWindow, {
+        type: "info", message: "تمت استعادة النسخة. سجّل الدخول بحساب من النسخة المستعادة.",
+        detail: `نسخة بيانات الجهاز قبل الاستعادة:\n${result.safety_backup}`,
+      });
+    } catch (error) {
+      dialog.showErrorBox("تعذر إعادة التشغيل", "أعد فتح البرنامج. لا تحذف قاعدة البيانات أو نسخ الأمان.");
+      restoring = false;
+      app.quit();
+    } finally { restoring = false; }
+    return { restored: !failure };
+  }));
+
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate([{
       label: "النظام المحلي", submenu: [
@@ -122,6 +229,10 @@ else {
     try { await launch(); }
     catch (error) { dialog.showErrorBox("تعذر التشغيل", error.message); app.quit(); }
   });
-  app.on("before-quit", () => { quitting = true; runtime?.stop(); });
-  app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", (event) => {
+    if (restoring) { event.preventDefault(); return; }
+    quitting = true;
+    runtime?.stop().catch(() => {});
+  });
+  app.on("window-all-closed", () => { if (!restoring) app.quit(); });
 }

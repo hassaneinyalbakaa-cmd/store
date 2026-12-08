@@ -23,6 +23,14 @@ from urllib.request import build_opener, HTTPCookieProcessor, Request
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def runtime_command():
+    frozen = ROOT / "desktop/warehouse-management/resources/runtime/warehouse-api"
+    frozen /= "warehouse-api.exe" if os.name == "nt" else "warehouse-api"
+    if frozen.is_file() and os.environ.get("WAREHOUSE_TEST_SOURCE") != "1":
+        return [str(frozen)]
+    return [sys.executable, "-m", "backend.desktop"]
+
+
 class DesktopIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -38,9 +46,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.addCleanup(self.stop)
 
     def start(self, password=None):
-        frozen = ROOT / "desktop/warehouse-management/resources/runtime/warehouse-api"
-        frozen /= "warehouse-api.exe" if os.name == "nt" else "warehouse-api"
-        command = [str(frozen)] if frozen.is_file() else [sys.executable, "-m", "backend.desktop"]
+        command = runtime_command()
         self.token = secrets.token_urlsafe(48)
         env = dict(os.environ, DATABASE_URL="postgresql://unreachable.invalid/never",
                    PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
@@ -198,6 +204,61 @@ class DesktopIntegrationTests(unittest.TestCase):
             cwd=ROOT, env=env, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, "Windows SQLite URL must retain its three slashes.")
+
+    def maintenance(self, **payload):
+        result = subprocess.run(
+            runtime_command(), cwd=ROOT, input=json.dumps({
+                "data_directory": str(self.data), **payload,
+            }) + "\n", text=True, encoding="utf8", capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0)
+        return json.loads(result.stdout.splitlines()[0])
+
+    def test_restore_closes_connections_preserves_safety_and_restarts(self):
+        self.start(self.password)
+        self.login()
+        self.request("POST", "/warehouses", {"code": "BEFORE", "name": "نسخة قديمة"})
+        backup = self.request("POST", "/backups", {})
+        source = self.data / "backups" / backup["filename"]
+        preview = self.maintenance(operation="preview_restore", source=str(source))
+        self.assertEqual(preview["status"], "maintenance_done")
+        info = preview["result"]
+        self.assertEqual(info["warehouses"], 1)
+        self.assertEqual(info["date_source"], "snapshot")
+        self.request("POST", "/warehouses", {"code": "AFTER", "name": "بيانات أحدث"})
+        # Preserve a session from the source backup to prove it is revoked.
+        old_sessions = [cookie for cookie in self.jar if cookie.name != "warehouse_local"]
+        child = self.child
+        self.stop()
+        self.assertEqual(child.returncode, 0, "Serving process must drain and exit cleanly")
+        restored = self.maintenance(
+            operation="restore", restore_token=info["token"], sha256=info["sha256"],
+        )
+        self.assertEqual(restored["status"], "maintenance_done")
+        safety = Path(restored["result"]["safety_backup"])
+        with closing(sqlite3.connect(safety)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM warehouses").fetchone()[0], 2)
+        self.assertTrue(source.is_file())
+        self.start()
+        for cookie in old_sessions:
+            self.jar.set_cookie(cookie)
+        with self.assertRaises(HTTPError) as error:
+            self.request("GET", "/auth/me")
+        self.assertEqual(error.exception.code, 401)
+        self.login()
+        self.assertEqual([row["code"] for row in self.request("GET", "/warehouses")], ["BEFORE"])
+        next_backup = self.request("POST", "/backups", {})
+        self.assertNotEqual(next_backup["filename"], backup["filename"])
+        self.assertEqual(source.read_bytes()[:16], b"SQLite format 3\x00")
+        # Restoring the safety copy is the same supported operation.
+        self.stop()
+        info = self.maintenance(operation="preview_restore", source=str(safety))["result"]
+        self.assertEqual(self.maintenance(
+            operation="restore", restore_token=info["token"], sha256=info["sha256"]
+        )["status"], "maintenance_done")
+        self.start()
+        self.login()
+        self.assertEqual(len(self.request("GET", "/warehouses")), 2)
 
 
 if __name__ == "__main__":
