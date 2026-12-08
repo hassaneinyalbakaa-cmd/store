@@ -55,7 +55,7 @@ function Router({ user }: { user: SessionUser | null }) {
         <Route path="/">{() => user ? <Protected user={user}><DashboardPage user={user} /></Protected> : <LoginPage />}</Route>
         <Route path="/login" component={LoginPage} />
         <Route path="/dashboard">{() => user ? <Protected user={user}><DashboardPage user={user} /></Protected> : <LoginPage />}</Route>
-        <Route path="/users">{() => user ? <Protected user={user} permission="users:read"><UsersPage canWrite={user.permissions.includes('users:write')} /></Protected> : <LoginPage />}</Route>
+        <Route path="/users">{() => user ? <Protected user={user} permission="users:read"><UsersPage canWrite={user.permissions.includes('users:write')} currentUserId={user.id} /></Protected> : <LoginPage />}</Route>
         <Route path="/roles">{() => user ? <Protected user={user}><RolesPage /></Protected> : <LoginPage />}</Route>
         <Route path="/warehouses">{() => user ? <Protected user={user} permission="warehouses:read"><WarehousesPage /></Protected> : <LoginPage />}</Route>
         <Route path="/departments">{() => user ? <Protected user={user} permission="departments:read"><DepartmentsPage /></Protected> : <LoginPage />}</Route>

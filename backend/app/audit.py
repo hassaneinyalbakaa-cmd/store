@@ -4,6 +4,8 @@ from .models import AuditLog, User
 ACTION_LABELS = {
     "login": "تسجيل دخول ناجح",
     "login_failed": "محاولة تسجيل دخول فاشلة",
+    "logout": "تسجيل خروج",
+    "user_deleted": "حذف حساب مستخدم",
     "receipt": "استلام مخزني",
     "issue": "صرف مخزني",
     "transfer": "تحويل بين المخازن",

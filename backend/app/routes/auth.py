@@ -9,7 +9,7 @@ from ..db import get_db
 from ..dependencies import current_user
 from ..models import Role, User
 from ..schemas import LoginInput, MessageResponse, SessionUser
-from ..security import create_session, delete_session, verify_password
+from ..security import create_session, delete_session, get_session_user, verify_password
 from ..serializers import to_session_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -63,8 +63,23 @@ async def logout(
         default=None, alias=get_settings().session_cookie_name
     ),
 ) -> MessageResponse:
+    settings = get_settings()
+    user = await get_session_user(db, session_token)
+    if user:
+        add_audit_log(
+            db,
+            user=user,
+            action="logout",
+            details="تم إنهاء الجلسة وتسجيل الخروج",
+        )
     await delete_session(db, session_token)
-    response.delete_cookie(key=get_settings().session_cookie_name, path="/")
+    response.delete_cookie(
+        key=settings.session_cookie_name,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.environment == "production",
+    )
     return MessageResponse(message="تم تسجيل الخروج بنجاح")
 
 

@@ -1,13 +1,23 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ..audit import add_audit_log
 from ..db import get_db
 from ..dependencies import require_permission
-from ..models import Role, User
-from ..schemas import User as UserSchema
+from ..models import (
+    AuditLog,
+    BackupRecord,
+    IssueRequest,
+    IssueVoucher,
+    Role,
+    StockTransfer,
+    Stocktake,
+    User,
+)
+from ..schemas import MessageResponse, User as UserSchema
 from ..schemas import UserInput, UserUpdate
 from ..security import hash_password
 from ..serializers import to_user
@@ -88,3 +98,80 @@ async def update_user(
     await db.commit()
     saved = await find_user(db, user.id)
     return to_user(saved)
+
+
+async def has_linked_records(db: AsyncSession, user_id: int) -> bool:
+    checks = [
+        select(func.count(IssueRequest.id)).where(IssueRequest.created_by_id == user_id),
+        select(func.count(IssueVoucher.id)).where(IssueVoucher.issued_by_id == user_id),
+        select(func.count(StockTransfer.id)).where(
+            (StockTransfer.created_by_id == user_id)
+            | (StockTransfer.received_by_id == user_id)
+            | (StockTransfer.completed_by_id == user_id)
+        ),
+        select(func.count(Stocktake.id)).where(
+            (Stocktake.created_by_id == user_id) | (Stocktake.completed_by_id == user_id)
+        ),
+        select(func.count(BackupRecord.id)).where(BackupRecord.created_by_id == user_id),
+    ]
+    for query in checks:
+        count = (await db.execute(query)).scalar_one()
+        if count > 0:
+            return True
+    return False
+
+
+@router.delete("/{user_id}", response_model=MessageResponse)
+async def delete_user(
+    user_id: int,
+    actor: User = Depends(require_permission("users:write")),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    user = await find_user(db, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    if user.id == actor.id:
+        raise HTTPException(
+            status_code=400,
+            detail="لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول",
+        )
+    if user.role and user.role.name == "admin" and user.is_active:
+        other_active_admins = (
+            await db.execute(
+                select(func.count(User.id))
+                .join(Role, User.role_id == Role.id)
+                .where(Role.name == "admin", User.is_active.is_(True), User.id != user.id)
+            )
+        ).scalar_one()
+        if other_active_admins == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="لا يمكن حذف آخر مسؤول نظام نشط في البرنامج",
+            )
+    if await has_linked_records(db, user.id):
+        raise HTTPException(
+            status_code=409,
+            detail="لا يمكن حذف هذا الحساب لارتباطه بسجلات عمليات مخزنية أو نسخ احتياطية؛ يمكنك إيقاف تفعيل الحساب بدلاً من حذفه.",
+        )
+
+    deleted_username = user.username
+    deleted_display_name = user.display_name
+    await db.execute(
+        update(AuditLog).where(AuditLog.user_id == user.id).values(user_id=None)
+    )
+    await db.delete(user)
+    add_audit_log(
+        db,
+        user=actor,
+        action="user_deleted",
+        details=f"تم حذف الحساب {deleted_display_name} (@{deleted_username})",
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="لا يمكن حذف هذا الحساب لارتباطه بسجلات موجودة في النظام؛ يمكنك إيقاف تفعيل الحساب بدلاً من حذفه.",
+        )
+    return MessageResponse(message="تم حذف الحساب بنجاح")

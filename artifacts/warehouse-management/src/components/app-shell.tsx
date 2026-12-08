@@ -29,16 +29,19 @@ const navigation = [
 export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const [location, setLocation] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const logout = useLogout();
+  const logout = useLogout({ request: { credentials: 'include' } });
   const queryClient = useQueryClient();
 
   const signOut = () => {
     logout.mutate(undefined, {
       onSuccess: () => {
+        queryClient.clear();
         queryClient.setQueryData(getGetCurrentUserQueryKey(), null);
         setLocation('/login');
       },
       onError: () => {
+        queryClient.clear();
+        queryClient.setQueryData(getGetCurrentUserQueryKey(), null);
         setLocation('/login');
       },
     });
@@ -46,15 +49,6 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
 
   return (
     <div className="min-h-[100dvh] bg-background" dir="rtl">
-      <button
-        type="button"
-        aria-label="فتح القائمة"
-        data-testid="button-open-menu"
-        onClick={() => setMobileOpen(true)}
-        className="fixed right-4 top-4 z-30 flex h-10 w-10 items-center justify-center rounded-md border border-border bg-card text-foreground shadow-md md:hidden"
-      >
-        <Menu className="h-5 w-5" />
-      </button>
       {mobileOpen && (
         <button
           type="button"
@@ -69,7 +63,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           mobileOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-sidebar-border px-6 py-6">
+        <div className="flex shrink-0 items-center justify-between border-b border-sidebar-border px-6 py-5">
           <Link href="/dashboard" data-testid="link-brand" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
             <span className="flex h-10 w-10 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
               <Box className="h-5 w-5" strokeWidth={2.5} />
@@ -83,7 +77,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="px-4 pt-7">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
           <p className="mb-3 px-3 font-mono text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/45">مساحة العمل</p>
           <nav className="space-y-1">
             {navigation.map((item) => {
@@ -97,7 +91,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
                   key={item.href}
                   data-testid={`link-nav-${item.href.slice(1)}`}
                   onClick={() => setMobileOpen(false)}
-                  className={`group flex items-center gap-3 rounded-md px-3 py-3 text-sm transition-colors ${
+                  className={`group flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors ${
                     active ? 'bg-sidebar-primary font-bold text-sidebar-primary-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground'
                   }`}
                 >
@@ -109,8 +103,8 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             })}
           </nav>
         </div>
-        <div className="mt-auto border-t border-sidebar-border px-4 py-5">
-          <div className="mb-4 flex items-center gap-3 rounded-md bg-sidebar-accent/60 px-3 py-3">
+        <div className="shrink-0 border-t border-sidebar-border px-4 py-4">
+          <div className="mb-3 flex items-center gap-3 rounded-md bg-sidebar-accent/60 px-3 py-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-sm font-bold text-sidebar-primary-foreground">
               {user.display_name.slice(0, 1)}
             </span>
@@ -124,7 +118,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             onClick={signOut}
             disabled={logout.isPending}
             data-testid="button-logout"
-            className="flex w-full items-center gap-3 rounded-md px-3 py-3 text-sm text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-sidebar-border bg-sidebar-accent/40 px-3 py-2.5 text-sm font-semibold text-sidebar-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:opacity-50"
           >
             <LogOut className="h-[18px] w-[18px]" />
             {logout.isPending ? 'جارٍ الخروج...' : 'تسجيل الخروج'}
@@ -132,7 +126,43 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
         </div>
       </aside>
       <main className="min-h-[100dvh] md:mr-[300px]">
-        <div className="mx-auto max-w-[1440px] px-5 pb-10 pt-20 sm:px-8 md:px-10 md:pt-9">{children}</div>
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-border bg-card/95 px-5 py-3 backdrop-blur sm:px-8 md:px-10">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="فتح القائمة"
+              data-testid="button-open-menu"
+              onClick={() => setMobileOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-background text-foreground md:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                {user.display_name.slice(0, 1)}
+              </span>
+              <div className="min-w-0 leading-tight">
+                <p className="truncate text-sm font-semibold text-foreground" data-testid="text-current-user-name">
+                  {user.display_name}
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground" data-testid="text-current-user-role">
+                  {user.role_name} · @{user.username}
+                </p>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={signOut}
+            disabled={logout.isPending}
+            data-testid="button-header-logout"
+            className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-secondary px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>{logout.isPending ? 'جارٍ الخروج...' : 'تسجيل الخروج'}</span>
+          </button>
+        </header>
+        <div className="mx-auto max-w-[1440px] px-5 pb-10 pt-6 sm:px-8 md:px-10 md:pt-8">{children}</div>
       </main>
     </div>
   );
