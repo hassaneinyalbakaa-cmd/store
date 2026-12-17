@@ -1,5 +1,7 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, session, shell } = require("electron");
 const fs = require("node:fs");
+const http = require("node:http");
+const https = require("node:https");
 const path = require("node:path");
 const { URL } = require("node:url");
 const { startLocalRuntime } = require("./local-runtime.cjs");
@@ -45,6 +47,51 @@ else {
     } catch {
       return false;
     }
+  }
+
+  function probeDirectHttpHealth(origin, timeoutMs = 5000) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      try {
+        const target = new URL("/api/healthz", origin);
+        const transport = target.protocol === "https:" ? https : http;
+        const req = transport.get(
+          target,
+          { headers: { Accept: "application/json", "Cache-Control": "no-store" }, timeout: timeoutMs },
+          (res) => {
+            res.resume();
+            done({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode });
+          },
+        );
+        req.on("timeout", () => {
+          req.destroy();
+          done({ ok: false, reason: "timeout" });
+        });
+        req.on("error", (err) => {
+          done({ ok: false, reason: err?.code || "network_error" });
+        });
+      } catch {
+        done({ ok: false, reason: "invalid_url" });
+      }
+    });
+  }
+
+  function formatProbeError(origin, probe) {
+    if (probe.reason === "ECONNREFUSED") {
+      return `تم رفض الاتصال على ${origin}. تأكد من تشغيل البرنامج على الجهاز الرئيسي بوضع «جهاز رئيسي (خادم للشبكة المحلية)» على نفس المنفذ.`;
+    }
+    if (probe.reason === "timeout" || probe.reason === "ETIMEDOUT") {
+      return `انتهت مهلة الاتصال بـ ${origin}. تأكد أن الجهازين على نفس الشبكة المحلية وأن جدار حماية Windows يسمح بالمنفذ.`;
+    }
+    if (probe.reason === "ENOTFOUND" || probe.reason === "EAI_AGAIN") {
+      return `تعذر العثور على العنوان ${origin}. تحقق من صحة عنوان IP المكتوب.`;
+    }
+    return `تعذر الاتصال بالجهاز الرئيسي (${origin}). تأكد من تشغيل الجهاز الرئيسي وفتح المنفذ في جدار الحماية.`;
   }
 
   async function probeServerHealth(origin, targetSession) {
@@ -145,12 +192,9 @@ else {
       activeConfig = config;
 
       if (config.mode === "lan_client") {
-        const local = session.fromPartition(localSession);
-        const healthy = await probeServerHealth(config.serverUrl, local);
-        if (!healthy) {
-          throw new Error(
-            `تعذر الاتصال بالجهاز الرئيسي (${config.serverUrl}). تأكد من تشغيل البرنامج على الجهاز الرئيسي ومن تطابق عنوان IP والمنفذ.`
-          );
+        const probe = await probeDirectHttpHealth(config.serverUrl);
+        if (!probe.ok) {
+          throw new Error(formatProbeError(config.serverUrl, probe));
         }
         const host = new URL(config.serverUrl).host;
         await openMainWindow({
@@ -267,10 +311,9 @@ else {
   ipcMain.handle("local:test-connection", async (event, serverUrl) => {
     if (!setupWindow || event.sender !== setupWindow.webContents) throw new Error("غير مصرح");
     const normalized = normalizeServerUrl(serverUrl);
-    const local = session.fromPartition(localSession);
-    const ok = await probeServerHealth(normalized, local);
-    if (!ok) {
-      throw new Error(`تعذر الوصول إلى ${normalized}. تأكد من تشغيل الجهاز الرئيسي وفتح المنفذ في جدار الحماية.`);
+    const probe = await probeDirectHttpHealth(normalized);
+    if (!probe.ok) {
+      throw new Error(formatProbeError(normalized, probe));
     }
     return { ok: true, serverUrl: normalized };
   });
@@ -286,10 +329,9 @@ else {
       }
     }
     if (normalized.mode === "lan_client") {
-      const local = session.fromPartition(localSession);
-      const ok = await probeServerHealth(normalized.serverUrl, local);
-      if (!ok) {
-        throw new Error(`تعذر الاتصال بالجهاز الرئيسي (${normalized.serverUrl}). تأكد من العنوان والشبكة.`);
+      const probe = await probeDirectHttpHealth(normalized.serverUrl);
+      if (!probe.ok) {
+        throw new Error(formatProbeError(normalized.serverUrl, probe));
       }
     }
 
