@@ -3,24 +3,87 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'none'">
-  <title>إعداد النسخة المحلية</title>
+  <title>إعداد النسخة المحلية والشبكة</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;padding:32px;background:#f6f5f0;color:#17353a;font:16px Tahoma,Arial,sans-serif;line-height:1.7}
-    h1{font-size:24px}label{display:block;margin-top:16px}input,button{width:100%;padding:12px;border-radius:6px;border:1px solid #a7b5b4;font:inherit}
-    button{margin-top:22px;background:#173f43;color:white;cursor:pointer}button:disabled{opacity:.6}
-    #error{color:#a12020}small{color:#435b5d}p{margin:10px 0}
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px 28px;background:#f6f5f0;color:#17353a;font:15px Tahoma,Arial,sans-serif;line-height:1.65}
+    h1{font-size:22px;margin:0 0 8px}
+    p{margin:8px 0}
+    .modes{display:grid;gap:8px;margin:14px 0}
+    .mode-card{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid #b8c5c4;border-radius:8px;background:#fff;cursor:pointer}
+    .mode-card input[type="radio"]{width:auto;margin-top:4px;accent-color:#173f43}
+    .mode-card strong{display:block;font-size:15px}
+    .mode-card small{display:block;color:#435b5d;font-size:12.5px}
+    .section{margin-top:14px;padding:12px 14px;border-radius:8px;background:#eef3f2;border:1px solid #cfdadb}
+    .hidden{display:none}
+    label.field{display:block;margin-top:10px;font-weight:bold;font-size:14px}
+    label.field:first-child{margin-top:0}
+    input[type="password"],input[type="text"],input[type="number"]{width:100%;padding:10px 12px;margin-top:4px;border-radius:6px;border:1px solid #a7b5b4;font:inherit;background:#fff}
+    button{width:100%;padding:11px;border-radius:6px;border:0;font:inherit;font-weight:bold;cursor:pointer}
+    #submit{margin-top:16px;background:#173f43;color:#fff}
+    #submit:disabled,#test-btn:disabled{opacity:.6;cursor:not-allowed}
+    #test-btn{margin-top:10px;background:#fff;color:#173f43;border:1px solid #173f43}
+    .ip-list{margin:8px 0 0;padding:8px 10px;background:#fff;border-radius:6px;border:1px dashed #8da3a5;font-family:Consolas,monospace;font-size:13px;direction:ltr;text-align:left}
+    #test-status{margin-top:8px;font-size:13px;font-weight:bold}
+    .ok{color:#146c43}
+    .err{color:#a12020}
+    #error{color:#a12020;font-weight:bold;margin-top:10px}
+    small{color:#435b5d}
   </style>
 </head>
 <body>
-  <h1>نظام إدارة المخزن — نسخة مستقلة</h1>
-  <p>يعمل هذا البرنامج على جهازك دون إنترنت. تُحفظ البيانات محليًا ولا تتصل بخادم Replit.</p>
-  <p>اسم حساب المدير: <strong dir="ltr">admin</strong></p>
+  <h1 id="page-title">نظام إدارة المخزن — الإعداد المحلي والشبكة</h1>
+  <p id="page-subtitle">يعمل البرنامج محليًا بدون إنترنت. اختر طريقة التشغيل المناسبة لهذا الحاسوب:</p>
+
   <form id="setup">
-    <label for="password">كلمة مرور المدير الجديدة</label>
-    <input id="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password">
-    <small>12 حرفًا على الأقل. احتفظ بها في مكان آمن.</small>
-    <label for="confirmation">تأكيد كلمة المرور</label>
-    <input id="confirmation" type="password" minlength="12" maxlength="256" required autocomplete="new-password">
+    <div class="modes" role="radiogroup" aria-label="وضع التشغيل">
+      <label class="mode-card">
+        <input type="radio" name="mode" value="standalone" checked>
+        <span>
+          <strong>جهاز منفرد (محلي فقط)</strong>
+          <small>تعمل قاعدة البيانات على هذا الحاسوب فقط دون مشاركة عبر الشبكة.</small>
+        </span>
+      </label>
+      <label class="mode-card">
+        <input type="radio" name="mode" value="lan_server">
+        <span>
+          <strong>جهاز رئيسي (خادم للشبكة المحلية عبر IP)</strong>
+          <small>يستضيف قاعدة البيانات ويسمح لبقية الحواسيب في نفس الشبكة المحلية بالاتصال به عبر عنوان IP.</small>
+        </span>
+      </label>
+      <label class="mode-card">
+        <input type="radio" name="mode" value="lan_client">
+        <span>
+          <strong>جهاز فرعي (الاتصال بجهاز رئيسي عبر IP)</strong>
+          <small>يتصل بالجهاز الرئيسي في الشبكة المحلية لمشاركة نفس المخزن والأرصدة لحظيًا بدون إنترنت.</small>
+        </span>
+      </label>
+    </div>
+
+    <div id="server-section" class="section hidden">
+      <label class="field" for="lan-port">منفذ الشبكة المحلية (Port)</label>
+      <input id="lan-port" type="number" min="1024" max="65535" value="8080" dir="ltr">
+      <small>المنفذ الافتراضي 8080. تأكد من السماح به في جدار حماية Windows للشبكة الخاصة.</small>
+      <div id="lan-ips" class="ip-list"></div>
+    </div>
+
+    <div id="client-section" class="section hidden">
+      <label class="field" for="server-url">عنوان IP الجهاز الرئيسي</label>
+      <input id="server-url" type="text" placeholder="مثال: 192.168.1.50:8080" dir="ltr" autocomplete="off">
+      <small>أدخل عنوان IP الظاهر على الجهاز الرئيسي (يمكن كتابة 192.168.1.50 أو 192.168.1.50:8080).</small>
+      <button id="test-btn" type="button">اختبار الاتصال بالجهاز الرئيسي</button>
+      <div id="test-status" role="status"></div>
+    </div>
+
+    <div id="password-section" class="section">
+      <p style="margin-top:0">اسم حساب المدير المحلي: <strong dir="ltr">admin</strong></p>
+      <label class="field" for="password">كلمة مرور المدير الجديدة</label>
+      <input id="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password">
+      <small>12 حرفًا على الأقل. احتفظ بها في مكان آمن.</small>
+      <label class="field" for="confirmation">تأكيد كلمة المرور</label>
+      <input id="confirmation" type="password" minlength="12" maxlength="256" required autocomplete="new-password">
+    </div>
+
     <button id="submit" type="submit">إنشاء قاعدة البيانات وفتح البرنامج</button>
     <p id="error" role="alert"></p>
   </form>

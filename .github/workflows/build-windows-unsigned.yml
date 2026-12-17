@@ -42,7 +42,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          node --test desktop/warehouse-management/scripts/check-release-version.test.cjs desktop/warehouse-management/scripts/local-restore.test.cjs desktop/warehouse-management/scripts/local-runtime.test.cjs
+          node --test desktop/warehouse-management/scripts/check-release-version.test.cjs desktop/warehouse-management/scripts/local-restore.test.cjs desktop/warehouse-management/scripts/local-runtime.test.cjs desktop/warehouse-management/scripts/network-config.test.cjs
           if ($LASTEXITCODE -ne 0) { throw "Version tests failed." }
           $version = node desktop/warehouse-management/scripts/check-release-version.cjs
           if ($LASTEXITCODE -ne 0) { throw "Version validation failed." }

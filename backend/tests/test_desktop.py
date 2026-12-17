@@ -45,7 +45,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.child = None
         self.addCleanup(self.stop)
 
-    def start(self, password=None):
+    def start(self, password=None, *, network_mode="standalone", lan_port=8080):
         command = runtime_command()
         self.token = secrets.token_urlsafe(48)
         env = dict(os.environ, DATABASE_URL="postgresql://unreachable.invalid/never",
@@ -58,6 +58,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.child.stdin.write(json.dumps({
             "data_directory": str(self.data), "web_directory": str(self.web),
             "token": self.token, "password": password,
+            "network_mode": network_mode, "lan_port": lan_port,
         }) + "\n")
         self.child.stdin.flush()
         output = queue.Queue()
@@ -68,14 +69,15 @@ class DesktopIntegrationTests(unittest.TestCase):
             event = json.loads(line)
         except Exception:
             self.fail("Local process did not start successfully.")
-        if event["status"] == "setup_required":
+        if event["status"] in {"setup_required", "startup_error"}:
             return event
         self.base = f"http://127.0.0.1:{event['port']}"
         self.jar = CookieJar()
-        self.jar.set_cookie(Cookie(
-            0, "warehouse_local", self.token, None, False, "127.0.0.1",
-            False, False, "/", True, False, None, True, None, None, {}, False,
-        ))
+        if network_mode == "standalone":
+            self.jar.set_cookie(Cookie(
+                0, "warehouse_local", self.token, None, False, "127.0.0.1",
+                False, False, "/", True, False, None, True, None, None, {}, False,
+            ))
         self.client = build_opener(HTTPCookieProcessor(self.jar))
         for _ in range(100):
             try:
@@ -259,6 +261,41 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.start()
         self.login()
         self.assertEqual(len(self.request("GET", "/warehouses")), 2)
+
+    def test_lan_server_allows_remote_clients_and_blocks_cross_origin(self):
+        import socket as sockmod
+        with closing(sockmod.socket(sockmod.AF_INET, sockmod.SOCK_STREAM)) as probe:
+            probe.bind(("0.0.0.0", 0))
+            free_port = probe.getsockname()[1]
+
+        event = self.start(self.password, network_mode="lan_server", lan_port=free_port)
+        self.assertEqual(event["status"], "ready")
+        self.assertEqual(event["port"], free_port)
+        self.assertEqual(event["network_mode"], "lan_server")
+
+        # Client without warehouse_local cookie can log in and perform stock operations.
+        self.login()
+        warehouse = self.request("POST", "/warehouses", {"code": "LAN-1", "name": "مخزن الشبكة"})
+        self.assertEqual(warehouse["code"], "LAN-1")
+
+        # Cross-origin requests from external sites are still rejected with 403.
+        with self.assertRaises(HTTPError) as error:
+            self.request("GET", "/healthz", headers={"Origin": "https://evil.invalid"})
+        self.assertEqual(error.exception.code, 403)
+
+    def test_lan_server_reports_startup_error_when_port_in_use(self):
+        import socket as sockmod
+        # First initialize the database cleanly in standalone mode.
+        self.start(self.password)
+        self.stop()
+
+        with closing(sockmod.socket(sockmod.AF_INET, sockmod.SOCK_STREAM)) as blocker:
+            blocker.bind(("0.0.0.0", 0))
+            blocker.listen(1)
+            busy_port = blocker.getsockname()[1]
+            event = self.start(network_mode="lan_server", lan_port=busy_port)
+            self.assertEqual(event["status"], "startup_error")
+            self.assertIn(str(busy_port), event["message"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,14 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
 
-function startLocalRuntime({ resources, dataDirectory, password, maintenance = {} }) {
+function startLocalRuntime({
+  resources,
+  dataDirectory,
+  password,
+  maintenance = {},
+  networkMode = "standalone",
+  lanPort = 8080,
+}) {
   const executable = path.join(resources, "runtime", "warehouse-api",
     process.platform === "win32" ? "warehouse-api.exe" : "warehouse-api");
   const webDirectory = path.join(resources, "web");
@@ -19,6 +26,7 @@ function startLocalRuntime({ resources, dataDirectory, password, maintenance = {
   child.stdin.on("error", () => {});
   child.stdin.write(JSON.stringify({
     token, password, data_directory: dataDirectory, web_directory: webDirectory,
+    network_mode: networkMode, lan_port: lanPort,
     ...maintenance,
   }) + "\n");
   let buffer = "";
@@ -49,6 +57,10 @@ function startLocalRuntime({ resources, dataDirectory, password, maintenance = {
           clearTimeout(timer);
           if (event.status === "maintenance_error") reject(new Error(event.message));
           else resolve({ result: event.result });
+        } else if (event.status === "startup_error") {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(event.message || "تعذر تشغيل الخادم المحلي."));
         } else if (event.status === "setup_required") {
           settled = true;
           clearTimeout(timer);
@@ -57,7 +69,12 @@ function startLocalRuntime({ resources, dataDirectory, password, maintenance = {
                    Number.isInteger(event.port) && event.port > 0 && event.port < 65536) {
           settled = true;
           clearTimeout(timer);
-          resolve({ origin: `http://127.0.0.1:${event.port}`, token });
+          resolve({
+            origin: `http://127.0.0.1:${event.port}`,
+            port: event.port,
+            networkMode: event.network_mode || networkMode,
+            token,
+          });
         }
       }
     });

@@ -37,6 +37,7 @@
       "setup.html",
       "setup.js",
       "local-runtime.cjs",
+      "network-config.cjs",
       "build/icon.ico"
     ],
     "extraResources": [

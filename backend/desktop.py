@@ -72,8 +72,23 @@ def main() -> None:
         print(json.dumps({"status": "setup_required"}), flush=True)
         return
 
-    token = bootstrap["token"]
-    if len(token) < 32:
+    network_mode = bootstrap.get("network_mode") or "standalone"
+    if network_mode not in {"standalone", "lan_server"}:
+        raise ValueError("Unsupported network mode.")
+    lan_port = bootstrap.get("lan_port", 8080)
+    if network_mode == "lan_server":
+        if not isinstance(lan_port, int) or isinstance(lan_port, bool) or not (1024 <= lan_port <= 65535):
+            print(
+                json.dumps({
+                    "status": "startup_error",
+                    "message": "رقم المنفذ غير صالح. اختر منفذًا بين 1024 و65535.",
+                }),
+                flush=True,
+            )
+            return
+
+    token = bootstrap.get("token", "")
+    if network_mode == "standalone" and len(token) < 32:
         raise ValueError("Invalid local access capability.")
     secret_file = root / "session.key"
     try:
@@ -104,23 +119,47 @@ def main() -> None:
     if not (web_root / "index.html").is_file():
         raise RuntimeError("Bundled interface is missing.")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.bind(("127.0.0.1", 0))
+    if network_mode == "lan_server":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(("0.0.0.0", lan_port))
+        except OSError:
+            listener.close()
+            print(
+                json.dumps({
+                    "status": "startup_error",
+                    "message": f"المنفذ {lan_port} مستخدم حاليًا من برنامج آخر. اختر منفذًا آخر من إعدادات الشبكة.",
+                }),
+                flush=True,
+            )
+            return
+    else:
+        listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
     listener.listen(128)
     origin = f"http://127.0.0.1:{port}"
 
     @app.middleware("http")
     async def local_access(request: Request, call_next):
-        # Prevent DNS rebinding, cross-site form/fetch requests, and unauthorized
-        # access from another browser/process which has no launch capability.
-        if (
-            request.headers.get("host") != f"127.0.0.1:{port}"
-            or request.headers.get("origin", origin) != origin
-            or not secrets.compare_digest(
-                request.cookies.get("warehouse_local", ""), token
-            )
-        ):
-            return JSONResponse({"detail": "Local application access only"}, status_code=403)
+        if network_mode == "standalone":
+            # Prevent DNS rebinding, cross-site form/fetch requests, and unauthorized
+            # access from another browser/process which has no launch capability.
+            if (
+                request.headers.get("host") != f"127.0.0.1:{port}"
+                or request.headers.get("origin", origin) != origin
+                or not secrets.compare_digest(
+                    request.cookies.get("warehouse_local", ""), token
+                )
+            ):
+                return JSONResponse({"detail": "Local application access only"}, status_code=403)
+        else:
+            # LAN server mode allows other PCs on the local network to connect via IP
+            # and authenticate with their normal user credentials, while still blocking
+            # cross-origin requests from external websites.
+            host = (request.headers.get("host") or "").strip()
+            req_origin = request.headers.get("origin")
+            if not host or (req_origin and req_origin not in {f"http://{host}", f"https://{host}"}):
+                return JSONResponse({"detail": "Cross-origin LAN request rejected"}, status_code=403)
         response = await call_next(request)
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -142,7 +181,7 @@ def main() -> None:
             return FileResponse(candidate)
         return FileResponse(web_root / "index.html")
 
-    print(json.dumps({"status": "ready", "port": port}), flush=True)
+    print(json.dumps({"status": "ready", "port": port, "network_mode": network_mode}), flush=True)
     # If Electron dies unexpectedly, the private control pipe closes.
     import threading
     server = uvicorn.Server(uvicorn.Config(
